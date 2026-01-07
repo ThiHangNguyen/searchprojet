@@ -1,0 +1,206 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>AI–XR Semantic Graph Search</title>
+
+  <!-- Vis Network -->
+  <script src="https://unpkg.com/vis-network/standalone/umd/vis-network.min.js"></script>
+
+  <style>
+    body {
+      font-family: Arial, sans-serif;
+      margin: 30px;
+      background: #f5f5f5;
+    }
+
+    h1 {
+      color: #333;
+    }
+
+    #controls {
+      margin-bottom: 20px;
+    }
+
+    input {
+      width: 55%;
+      padding: 10px;
+      font-size: 16px;
+    }
+
+    button {
+      padding: 10px 16px;
+      font-size: 16px;
+      margin-left: 8px;
+      cursor: pointer;
+    }
+
+    select {
+      padding: 10px;
+      font-size: 16px;
+      margin-left: 8px;
+    }
+
+    #graph {
+      width: 100%;
+      height: 600px;
+      background: white;
+      border-radius: 8px;
+      box-shadow: 0 2px 8px rgba(0,0,0,0.15);
+    }
+  </style>
+</head>
+<body>
+
+  <h1>🧠 AI–XR Semantic Graph Explorer</h1>
+
+  <div id="controls">
+    <input id="query" placeholder="e.g. virtual reality medical training" />
+
+    <select id="mode">
+      <option value="articles">Articles (semantic search)</option>
+      <option value="keywords">Keyword relations (knowledge graph)</option>
+    </select>
+
+    <button onclick="search()">Search</button>
+  </div>
+
+  <div id="graph"></div>
+
+  <script>
+    let network = null;
+
+    async function search() {
+      const query = document.getElementById("query").value;
+      const mode = document.getElementById("mode").value;
+      if (!query) return;
+
+      if (mode === "articles") {
+        await searchArticles(query);
+      } else {
+        await searchKeywords(query);
+      }
+    }
+
+    // ======================================================
+    // MODE 1 — ARTICLES GRAPH (TON CODE, INCHANGÉ)
+    // ======================================================
+    async function searchArticles(query) {
+      const response = await fetch("http://127.0.0.1:8000/search", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ query: query, top_k: 8 })
+      });
+
+      const data = await response.json();
+
+      const nodes = [];
+      const edges = [];
+
+      nodes.push({
+        id: "query",
+        label: query,
+        shape: "ellipse",
+        size: 40,
+        color: "#ff7043",
+        font: { size: 18, bold: true }
+      });
+
+      data.results.forEach((r, i) => {
+        const nodeId = "art_" + i;
+
+        nodes.push({
+          id: nodeId,
+          label: r.title,
+          shape: "box",
+          size: 20 + r.score * 50,
+          color: "#42a5f5",
+          font: { size: 14 },
+          title: `Score: ${r.score.toFixed(3)}`
+        });
+
+        edges.push({
+          from: "query",
+          to: nodeId,
+          width: 1 + r.score * 5,
+          color: { color: "#999" }
+        });
+      });
+
+      drawGraph(nodes, edges);
+    }
+
+    // ======================================================
+    // MODE 2 — KEYWORD RELATION GRAPH (NOUVEAU)
+    // ======================================================
+    async function searchKeywords(query) {
+      const response = await fetch("http://127.0.0.1:8000/keyword-relations", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ query: query })
+      });
+
+      const data = await response.json();
+
+      const nodes = [];
+      const edges = [];
+
+      data.keywords.forEach(k => {
+        nodes.push({
+          id: k.id,
+          label: k.id,
+          shape: "dot",
+          size: 15 + Math.log(k.count + 1) * 10,
+          color: "#66bb6a",
+          font: { size: 14 }
+        });
+      });
+
+      data.relations.forEach(r => {
+        edges.push({
+          from: r.source,
+          to: r.target,
+          width: 1 + Math.log(r.weight + 1),
+          color: { color: "#999" }
+        });
+      });
+
+      drawGraph(nodes, edges);
+    }
+
+    // ======================================================
+    // DRAW GRAPH
+    // ======================================================
+    function drawGraph(nodes, edges) {
+      const container = document.getElementById("graph");
+
+      const graphData = {
+        nodes: new vis.DataSet(nodes),
+        edges: new vis.DataSet(edges)
+      };
+
+      const options = {
+        physics: {
+          enabled: true,
+          barnesHut: {
+            gravitationalConstant: -2500,
+            springLength: 140
+          }
+        },
+        interaction: {
+          hover: true,
+          zoomView: true,
+          dragView: true
+        }
+      };
+
+      if (network) {
+        network.destroy();
+      }
+
+      network = new vis.Network(container, graphData, options);
+    }
+  </script>
+
+</body>
+</html>

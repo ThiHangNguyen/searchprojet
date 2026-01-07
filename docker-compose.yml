@@ -1,0 +1,22 @@
+services:
+  iarv_cron:
+    build: .
+    env_file:
+      - .env
+    container_name: iarv_cron
+    volumes:
+      - ./data:/app/data
+      - ./src:/app/src
+    depends_on:
+      - mongodb
+
+  mongodb:
+    image: mongo:7
+    container_name: iarv_mongo
+    ports:
+      - "27018:27017"
+    volumes:
+      - mongo_data:/data/db
+
+volumes:
+  mongo_data:

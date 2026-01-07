@@ -1,0 +1,7 @@
+google-search-results
+pandas
+python-dateutil
+unidecode
+regex
+pymongo
+matplotlib

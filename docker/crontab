@@ -1,0 +1,7 @@
+SHELL=/bin/bash
+PATH=/usr/local/bin:/usr/bin:/bin
+
+# tous les jours à 3h => le script décide si 15 jours passés
+0 3 * * * python /app/src/fetch_scholar.py >> /var/log/cron.log 2>&1
+0 3 * * * python3 /app/src/fetch_ieeexplore.py --pages 5
+0 3 * * * python3 /app/src/fetch_openalex.py --max 500 >> /var/log/cron.log 2>&1

@@ -1,0 +1,52 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <title>AI–XR Semantic Graph</title>
+  <script src="https://aframe.io/releases/1.4.2/aframe.min.js"></script>
+</head>
+
+<body>
+<a-scene background="color: #0b0b0b" xr-mode-ui="enabled: true">
+
+  <a-entity camera look-controls position="0 0 5"></a-entity>
+
+  <a-entity id="graph"></a-entity>
+
+  <script>
+    fetch("graph.json")
+      .then(r => r.json())
+      .then(data => {
+        const graph = document.querySelector("#graph");
+
+        // ---- Nodes ----
+        data.nodes.forEach(n => {
+          const node = document.createElement("a-sphere");
+          node.setAttribute("position", `${n.x} ${n.y} ${n.z}`);
+          node.setAttribute("radius", 0.06);
+          node.setAttribute("color", "#4CC3D9");
+          node.setAttribute("opacity", 0.85);
+          graph.appendChild(node);
+        });
+
+        // ---- Edges ----
+        data.edges.forEach(e => {
+          const src = data.nodes.find(n => n.id === e.source);
+          const tgt = data.nodes.find(n => n.id === e.target);
+          if (!src || !tgt) return;
+
+          const line = document.createElement("a-entity");
+          line.setAttribute("line", {
+            start: `${src.x} ${src.y} ${src.z}`,
+            end: `${tgt.x} ${tgt.y} ${tgt.z}`,
+            color: "#888",
+            opacity: 0.4
+          });
+          graph.appendChild(line);
+        });
+      });
+  </script>
+
+</a-scene>
+</body>
+</html>
