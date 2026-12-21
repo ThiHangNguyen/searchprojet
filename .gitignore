@@ -36,3 +36,5 @@ data/
 # Images et démo du README
 !docs/*.png
 !docs/*.gif
+!docs/assets/*.json
+!docs/graph.json

@@ -3,6 +3,8 @@
 **Posez une question sur l'IA et la réalité virtuelle : l'outil lit des centaines d'articles
 scientifiques à votre place et vous répond, en citant ses sources.**
 
+### ▶ [Essayer la démo en ligne](https://thihangnguyen.github.io/searchprojet/), sans rien installer
+
 <!-- Démo : ajouter docs/demo.gif puis retirer ce commentaire
 ![Démo](docs/demo.gif)
 -->
@@ -50,6 +52,11 @@ Tout fonctionne **sur votre ordinateur** : aucune donnée n'est envoyée sur int
 # Pour les développeurs
 
 > Mise en ligne sur un serveur (Oracle Cloud gratuit) : voir **[DEPLOY.md](DEPLOY.md)**.
+
+> **Démo GitHub Pages** (`docs/`) : version statique, sans serveur. La recherche sémantique
+> tourne dans le navigateur (transformers.js) et les réponses du LLM sont pré-générées pour
+> les questions d'exemple. Pour la régénérer (API locale lancée) :
+> `python scripts/precompute_answers.py` puis `python scripts/build_demo.py`.
 
 ## Architecture
 
@@ -131,4 +138,13 @@ Documentation de l'API : http://127.0.0.1:8000/docs
 | `OPENALEX_API_KEY` | — | Clé OpenAlex (pagination plus large) |
 | `SERPAPI_KEY` | — | Clé SerpAPI pour Google Scholar |
 
-Sur un PC sans GPU, une réponse RAG prend environ 30 à 70 s avec `qwen2.5:3b`.
+Sur un PC sans GPU, une réponse RAG prend environ 30 à 90 s avec `qwen2.5:3b`.
+Pour des réponses plus rapides, installez un modèle plus léger dans votre environnement :
+
+```powershell
+ollama pull qwen2.5:1.5b
+$env:OLLAMA_MODEL="qwen2.5:1.5b"      # Linux/Mac : export OLLAMA_MODEL=qwen2.5:1.5b
+python -m uvicorn src.backend.main:app --port 8000
+```
+
+Avec une carte graphique, un modèle plus grand (ex. `qwen2.5:7b`, `mistral`) donne de meilleures réponses.

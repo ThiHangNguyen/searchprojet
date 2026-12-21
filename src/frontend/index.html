@@ -136,6 +136,7 @@
       font-weight: 500; cursor: pointer; transition: background .15s, color .15s;
     }
     .chip:hover { background: var(--btn-hover); border-color: var(--btn-hover); color: var(--btn-hover-text); }
+    body.busy .chip, body.busy .tab { opacity: .55; pointer-events: none; }
     .mode-desc { margin: 12px 0 0; font-size: 13px; color: var(--muted); }
 
     /* ================= RESULTS ================= */
@@ -172,6 +173,22 @@
     .tag b { display: inline-block; width: 7px; height: 7px; border-radius: 1px; margin-right: 5px; vertical-align: 0; }
     .cite-count { font-size: 12.5px; color: var(--muted); }
     .sources-grid > .empty, .sources-grid > .thinking { grid-column: 1 / -1; }
+    .notice {
+      background: var(--surface-2); border: 1px solid var(--line); border-left: 4px solid var(--btn);
+      padding: 14px 16px; border-radius: var(--btn-radius); font-size: 14.5px;
+    }
+    .notice p { margin: 0 0 8px; } .notice p:last-child { margin: 0; }
+    .topbar {
+      background: var(--btn); color: #fff; font-size: 13.5px; text-align: center; padding: 8px 16px;
+    }
+    .topbar a { color: #fff; font-weight: 600; text-decoration: underline; }
+    .topbar a:hover { color: var(--btn-hover); }
+    .speed-note {
+      margin: 0 0 14px; padding: 9px 12px; font-size: 13px; color: var(--muted);
+      background: var(--surface-2); border: 1px solid var(--line); border-radius: var(--btn-radius);
+    }
+    .speed-note code { font-size: 12.5px; background: var(--surface); padding: 1px 5px;
+                       border: 1px solid var(--line); border-radius: 2px; color: var(--text); }
 
     .empty {
       text-align: center; color: var(--muted); padding: 70px 24px;
@@ -275,6 +292,12 @@
 </head>
 <body>
 
+  <!-- ================= LIEN DU DÉPÔT ================= -->
+  <div class="topbar" id="topbar">
+    Code source du projet :
+    <a href="https://github.com/ThiHangNguyen/searchprojet" target="_blank" rel="noopener">github.com/ThiHangNguyen/searchprojet</a>
+  </div>
+
   <!-- ================= HEADER ================= -->
   <header>
     <div class="wrap header-inner">
@@ -340,6 +363,12 @@
           <span class="meta" id="ask-meta"></span>
         </div>
         <div class="card-body answer-body">
+          <p class="speed-note">
+            Dans la version installée, le LLM tourne en local : une réponse peut prendre 30 à 90 s selon la machine.
+            Pour plus de rapidité, installez un autre modèle dans votre environnement, par exemple
+            <code>ollama pull qwen2.5:1.5b</code> puis <code>OLLAMA_MODEL=qwen2.5:1.5b</code>
+            (ou un modèle plus grand si vous avez une carte graphique).
+          </p>
           <div class="pipeline hidden" id="pipeline">
             <span class="step" data-step="1">1 · Embedding de la question</span>
             <span class="step" data-step="2">2 · Recherche des sources</span>
@@ -451,6 +480,58 @@
     }
 
     // ======================================================
+    // BACKEND : serveur FastAPI (par défaut) ou démo statique (demo.js)
+    // ======================================================
+    async function postJSON(path, body) {
+      const res = await fetch(`${API}${path}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body)
+      });
+      if (!res.ok) throw await httpError(res);
+      return res;
+    }
+
+    const HttpBackend = {
+      demo: false,
+      search: async (query, k) => (await postJSON("/search", { query, top_k: k })).json(),
+      keywords: async (query, k) => (await postJSON("/keyword-relations", { query, top_k: k })).json(),
+
+      // flux NDJSON : chaque ligne est un événement {type: sources | token | error | done}
+      async ask(question, k, onEvent) {
+        const res = await postJSON("/ask", { question, top_k: k });
+        const reader = res.body.getReader();
+        const decoder = new TextDecoder();
+        let buffer = "";
+        while (true) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          buffer += decoder.decode(value, { stream: true });
+          const lines = buffer.split("\n");
+          buffer = lines.pop();
+          for (const line of lines) if (line.trim()) onEvent(JSON.parse(line));
+        }
+      },
+
+      async status() {
+        try {
+          const h = await (await fetch(`${API}/health`)).json();
+          const llm = h.llm;
+          return {
+            api: ["ok", "API"],
+            db: [h.articles ? "ok" : "warn", `${h.articles} articles`],
+            llm: [llm.online && llm.model_ready ? "ok" : llm.online ? "warn" : "err",
+                  llm.online ? (llm.model_ready ? llm.model : `${llm.model} (non téléchargé)`) : "Ollama hors ligne"]
+          };
+        } catch {
+          return { api: ["err", "API hors ligne"], db: ["", "Articles"], llm: ["", "LLM"] };
+        }
+      }
+    };
+
+    const Backend = window.AIXR_BACKEND || HttpBackend;
+
+    // ======================================================
     // MODES
     // ======================================================
     const MODES = {
@@ -504,21 +585,28 @@
     document.querySelectorAll(".tab").forEach(t => t.onclick = () => setMode(t.dataset.mode));
     $("form").onsubmit = e => { e.preventDefault(); run(); };
 
+    let busy = false;   // une seule recherche à la fois (sinon deux réponses se mélangent)
+
     async function run() {
+      if (busy) return;
       const q = $("query").value.trim();
       if (!q) return $("query").focus();
       const k = parseInt($("topk").value, 10);
+      busy = true;
       $("go").disabled = true;
+      document.body.classList.add("busy");
       try {
         if (mode === "ask") await ask(q, k);
         else if (mode === "articles") await searchArticles(q, k);
         else await searchKeywords(q, k);
       } catch (err) {
         const target = mode === "ask" ? "answer" : mode;
-        const hint = err.http ? "" : ` L'API est-elle lancée (${API}) ?`;
+        const hint = err.http || Backend.demo ? "" : ` L'API est-elle lancée (${API}) ?`;
         $(target).innerHTML = `<div class="error">${esc(err.message)}.${esc(hint)}</div>`;
       } finally {
+        busy = false;
         $("go").disabled = false;
+        document.body.classList.remove("busy");
       }
     }
 
@@ -612,28 +700,9 @@
       $("sources").innerHTML = `<div class="thinking"><div class="spinner"></div>Chargement…</div>`;
 
       const t0 = performance.now();
-      const res = await fetch(`${API}/ask`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ question, top_k: k })
-      });
-      if (!res.ok) throw await httpError(res);
+      let answer = "", nSources = 0, model = "";
 
-      const reader = res.body.getReader();
-      const decoder = new TextDecoder();
-      let buffer = "", answer = "", nSources = 0, model = "";
-
-      while (true) {
-        const { value, done } = await reader.read();
-        if (done) break;
-        buffer += decoder.decode(value, { stream: true });
-        const lines = buffer.split("\n");
-        buffer = lines.pop();
-
-        for (const line of lines) {
-          if (!line.trim()) continue;
-          const ev = JSON.parse(line);
-
+      await Backend.ask(question, k, ev => {
           if (ev.type === "sources") {
             nSources = ev.sources.length;
             model = ev.model;
@@ -650,13 +719,17 @@
           } else if (ev.type === "error") {
             $("answer").innerHTML = (answer ? renderMarkdown(answer) : "") +
               `<div class="error">${esc(ev.message)}</div>`;
+          } else if (ev.type === "notice") {
+            // démo statique : sources réelles, mais pas de génération pour une question libre
+            setStep(4);
+            $("answer").innerHTML = `<div class="notice">${ev.html}</div>`;
+            $("src-meta").textContent = `${nSources} articles récupérés`;
           } else if (ev.type === "done") {
             setStep(4);
             $("answer").innerHTML = renderMarkdown(answer);
             finalizeCitations(nSources);
           }
-        }
-      }
+      });
       const secs = ((performance.now() - t0) / 1000).toFixed(1);
       $("ask-meta").textContent = `${model} · ${secs} s`;
     }
@@ -776,13 +849,7 @@
 
     async function searchArticles(query, k) {
       $("articles").innerHTML = `<div class="thinking"><div class="spinner"></div>Recherche…</div>`;
-      const res = await fetch(`${API}/search`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ query, top_k: k })
-      });
-      if (!res.ok) throw await httpError(res);
-      const data = await res.json();
+      const data = await Backend.search(query, k);
 
       $("art-meta").textContent = `${data.results_count} résultats`;
       $("articles").innerHTML = data.results.map((r, i) => itemHtml(r, i + 1, "art")).join("") ||
@@ -826,13 +893,7 @@
 
     async function searchKeywords(query, k) {
       $("keywords").innerHTML = `<div class="thinking"><div class="spinner"></div>Analyse…</div>`;
-      const res = await fetch(`${API}/keyword-relations`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ query, top_k: k })
-      });
-      if (!res.ok) throw await httpError(res);
-      const data = await res.json();
+      const data = await Backend.keywords(query, k);
 
       const max = Math.max(1, ...data.keywords.map(x => x.count));
       $("kw-meta").textContent = `${data.keywords.length} concepts · ${data.articles_used} articles`;
@@ -885,28 +946,23 @@
     // STATUS
     // ======================================================
     async function refreshStatus() {
-      try {
-        const h = await (await fetch(`${API}/health`)).json();
-        $("st-api").className = "dot ok"; $("st-api-txt").textContent = "API";
-        $("st-db").className = "dot " + (h.articles ? "ok" : "warn");
-        $("st-db-txt").textContent = `${h.articles} articles`;
-        const llm = h.llm;
-        $("st-llm").className = "dot " + (llm.online && llm.model_ready ? "ok" : llm.online ? "warn" : "err");
-        $("st-llm-txt").textContent = llm.online
-          ? (llm.model_ready ? llm.model : `${llm.model} (non téléchargé)`)
-          : "Ollama hors ligne";
-      } catch {
-        $("st-api").className = "dot err"; $("st-api-txt").textContent = "API hors ligne";
-        $("st-db").className = "dot"; $("st-llm").className = "dot";
+      const st = await Backend.status();
+      for (const key of ["api", "db", "llm"]) {
+        $(`st-${key}`).className = "dot " + st[key][0];
+        $(`st-${key}-txt`).textContent = st[key][1];
       }
     }
 
     // Lien direct : index.html?mode=articles&q=virtual+reality
-    const params = new URLSearchParams(location.search);
-    setMode(MODES[params.get("mode")] ? params.get("mode") : "ask");
-    if (params.get("q")) { $("query").value = params.get("q"); run(); }
-    refreshStatus();
-    setInterval(refreshStatus, 15000);
+    async function init() {
+      if (Backend.init) await Backend.init(MODES);   // démo : exemples, bandeau, données
+      const params = new URLSearchParams(location.search);
+      setMode(MODES[params.get("mode")] ? params.get("mode") : "ask");
+      if (params.get("q")) { $("query").value = params.get("q"); run(); }
+      refreshStatus();
+      setInterval(refreshStatus, Backend.demo ? 2000 : 15000);
+    }
+    init();
   </script>
 </body>
 </html>
