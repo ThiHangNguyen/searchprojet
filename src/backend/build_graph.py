@@ -3,6 +3,7 @@ import numpy as np
 from sklearn.metrics.pairwise import cosine_similarity
 from umap import UMAP
 from src.backend.db import articles_col
+from src.backend.search import extract_keywords
 
 # =========================
 # CONFIG
@@ -17,7 +18,7 @@ OUTPUT_FILE = "src/frontend/graph.json"
 articles = list(
     articles_col.find(
         {"embedding": {"$exists": True}},
-        {"title": 1, "year": 1, "embedding": 1}
+        {"title": 1, "year": 1, "abstract": 1, "links": 1, "embedding": 1}
     )
 )
 
@@ -36,10 +37,14 @@ coords = umap.fit_transform(embeddings)
 # =========================
 nodes = []
 for i, art in enumerate(articles):
+    abstract = art.get("abstract") if isinstance(art.get("abstract"), str) else ""
+    year = art.get("year")
     nodes.append({
         "id": str(art["_id"]),
         "title": art["title"],
-        "year": art.get("year"),
+        "year": int(year) if isinstance(year, (int, float)) and year == year else None,
+        "links": art.get("links") or {},
+        "keywords": extract_keywords(f"{art['title']} {abstract}"),
         "x": float(coords[i][0]),
         "y": float(coords[i][1]),
         "z": float(coords[i][2])

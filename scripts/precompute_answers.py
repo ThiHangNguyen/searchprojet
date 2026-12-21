@@ -27,7 +27,7 @@ QUESTIONS = [
 
 
 def ask(question, top_k=5):
-    sources, answer, model = [], "", ""
+    events, answer, model = [], "", ""   # events : étapes LangGraph + sources, rejoués par la démo
     with requests.post(f"{API}/ask", json={"question": question, "top_k": top_k},
                        stream=True, timeout=600) as r:
         r.raise_for_status()
@@ -35,13 +35,14 @@ def ask(question, top_k=5):
             if not line:
                 continue
             ev = json.loads(line)
-            if ev["type"] == "sources":
-                sources, model = ev["sources"], ev.get("model", "")
+            if ev["type"] in ("step", "sources"):
+                events.append(ev)
+                model = ev.get("model", model)
             elif ev["type"] == "token":
                 answer += ev["text"]
             elif ev["type"] == "error":
                 raise RuntimeError(ev["message"])
-    return {"question": question, "model": model, "answer": answer.strip(), "sources": sources}
+    return {"question": question, "model": model, "answer": answer.strip(), "events": events}
 
 
 def main():

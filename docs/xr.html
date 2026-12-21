@@ -1,52 +1,159 @@
 <!DOCTYPE html>
-<html>
+<html lang="fr">
 <head>
   <meta charset="utf-8">
-  <title>AI–XR Semantic Graph</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>AI–XR Explorer · Vue 3D</title>
   <script src="https://aframe.io/releases/1.4.2/aframe.min.js"></script>
+  <style>
+    html, body { margin: 0; height: 100%; background: #0b1020; font-family: Inter, system-ui, "Segoe UI", sans-serif; }
+    .panel {
+      position: fixed; z-index: 10; color: #e2e8f0; font-size: 13px; line-height: 1.5;
+      background: rgba(15, 23, 42, .9); border: 1px solid #334155; border-radius: 4px;
+    }
+    #info { top: 12px; left: 12px; padding: 12px 14px; max-width: 350px; }
+    #info h1 { font-size: 15px; margin: 0 0 6px; color: #fff; }
+    #info p { margin: 6px 0; color: #94a3b8; }
+    #info b { color: #e2e8f0; }
+    #info a { color: #93c5fd; }
+    kbd { background: #1e293b; border: 1px solid #475569; border-radius: 2px; padding: 0 4px; font-size: 12px; color: #e2e8f0; }
+    #legend { bottom: 12px; left: 12px; padding: 10px 12px; }
+    .lg { display: flex; align-items: center; gap: 8px; margin: 2px 0; }
+    .lg b { width: 10px; height: 10px; border-radius: 1px; display: inline-block; }
+    .lg span { color: #94a3b8; margin-left: auto; padding-left: 14px; }
+    #tip { top: 12px; right: 12px; padding: 12px 14px; max-width: 380px; display: none; }
+    #tip .t { color: #fff; font-weight: 600; text-transform: capitalize; margin-bottom: 6px; }
+    #tip .m { color: #94a3b8; }
+    #tip .k { margin-top: 6px; color: #cbd5e1; }
+    #loading { top: 50%; left: 50%; transform: translate(-50%, -50%); padding: 14px 18px; }
+    @media (max-width: 700px) { #info { max-width: calc(100% - 50px); } #legend { display: none; } }
+  </style>
 </head>
-
 <body>
-<a-scene background="color: #0b0b0b" xr-mode-ui="enabled: true">
+  <div class="panel" id="info">
+    <h1>Carte 3D des articles</h1>
+    <p>Chaque sphère est un article : deux sphères proches parlent de sujets proches
+       (embeddings projetés en 3D avec UMAP). Les lignes relient les articles très similaires.</p>
+    <p><b>Souris</b> : cliquer-glisser pour regarder, <kbd>Z</kbd><kbd>Q</kbd><kbd>S</kbd><kbd>D</kbd>
+       ou les flèches pour se déplacer, survoler une sphère pour voir son titre, cliquer pour ouvrir l'article.</p>
+    <p><b>Casque VR</b> : bouton en bas à droite, puis visez une sphère avec la manette.</p>
+    <p><a href="index.html">← Retour à la recherche</a> ·
+       <a href="https://github.com/ThiHangNguyen/searchprojet" target="_blank" rel="noopener">GitHub</a> ·
+       <span id="count"></span></p>
+  </div>
+  <div class="panel" id="legend"></div>
+  <div class="panel" id="tip"><div class="t" id="tip-title"></div><div class="m" id="tip-meta"></div><div class="k" id="tip-kw"></div></div>
+  <div class="panel" id="loading">Chargement de la carte…</div>
 
-  <a-entity camera look-controls position="0 0 5"></a-entity>
-
-  <a-entity id="graph"></a-entity>
+  <a-scene background="color: #0b1020" xr-mode-ui="enabled: true" renderer="antialias: true"
+           cursor="rayOrigin: mouse" raycaster="objects: .node; far: 100">
+    <a-entity id="rig" position="0 1.6 5.5">
+      <a-entity id="cam" camera look-controls="pointerLockEnabled: false" wasd-controls="acceleration: 20; fly: true">
+        <!-- titre affiché devant les yeux en mode casque -->
+        <a-text id="hud" value="" position="0 -0.42 -1.2" width="1.5" align="center" color="#ffffff"
+                wrap-count="40" visible="false"></a-text>
+      </a-entity>
+      <a-entity laser-controls="hand: right" raycaster="objects: .node; far: 60; lineColor: #93c5fd"></a-entity>
+    </a-entity>
+    <a-entity light="type: ambient; intensity: 0.75"></a-entity>
+    <a-entity light="type: directional; intensity: 0.6" position="2 4 3"></a-entity>
+    <a-entity id="graph" position="0 1.6 0"></a-entity>
+  </a-scene>
 
   <script>
+    // Thème principal de chaque article (premier trouvé dans cet ordre)
+    const THEMES = [
+      { name: "Médical",          color: "#f43f5e", kws: ["medical training", "virtual patient"] },
+      { name: "Robotique",        color: "#f97316", kws: ["robotics"] },
+      { name: "Jeux",             color: "#a3e635", kws: ["gaming"] },
+      { name: "Vision / suivi",   color: "#a78bfa", kws: ["computer vision", "object detection", "tracking"] },
+      { name: "Simulation",       color: "#22d3ee", kws: ["simulation"] },
+      { name: "Visualisation",    color: "#34d399", kws: ["visualization"] },
+      { name: "Métavers",         color: "#60a5fa", kws: ["metaverse"] },
+      { name: "Formation",        color: "#fef08a", kws: ["training"] },
+      { name: "Autre",            color: "#64748b", kws: [] },
+    ];
+    const themeOf = n => THEMES.find(t => t.kws.some(k => (n.keywords || []).includes(k))) || THEMES[THEMES.length - 1];
+    const linkOf = n => n.links && (n.links.doi || n.links.openalex || n.links.publisher);
+
+    const tip = document.getElementById("tip");
+    const hud = document.getElementById("hud");
+    let inVR = false;
+
+    // un cliquer-glisser pour tourner la vue ne doit pas ouvrir d'article
+    let downX = 0, downY = 0, dragged = false;
+    window.addEventListener("mousedown", e => { downX = e.clientX; downY = e.clientY; dragged = false; });
+    window.addEventListener("mousemove", e => { if (Math.hypot(e.clientX - downX, e.clientY - downY) > 5) dragged = true; });
+
+    const scene = document.querySelector("a-scene");
+    scene.addEventListener("enter-vr", () => { inVR = true; });
+    scene.addEventListener("exit-vr", () => { inVR = false; hud.setAttribute("visible", false); });
+
+    function show(n, theme) {
+      document.getElementById("tip-title").textContent = n.title;
+      document.getElementById("tip-meta").textContent =
+        `${n.year || "année inconnue"} · ${theme.name}${linkOf(n) ? " · clic : ouvrir l'article" : ""}`;
+      document.getElementById("tip-kw").textContent = (n.keywords || []).join(", ");
+      tip.style.display = "block";
+      if (inVR) { hud.setAttribute("value", n.title); hud.setAttribute("visible", true); }
+    }
+    function hide() { tip.style.display = "none"; hud.setAttribute("visible", false); }
+
     fetch("graph.json")
       .then(r => r.json())
       .then(data => {
-        const graph = document.querySelector("#graph");
+        const nodes = data.nodes;
+        // centre le nuage devant la caméra et l'adapte à une sphère de rayon 4
+        const c = ["x", "y", "z"].map(a => nodes.reduce((s, n) => s + n[a], 0) / nodes.length);
+        const R = Math.max(...nodes.map(n => Math.hypot(n.x - c[0], n.y - c[1], n.z - c[2]))) || 1;
+        const S = 4 / R;
+        const pos = n => [(n.x - c[0]) * S, (n.y - c[1]) * S, (n.z - c[2]) * S];
+        const byId = new Map(nodes.map(n => [n.id, n]));
+        const graph = document.getElementById("graph");
+        const counts = new Map();
 
-        // ---- Nodes ----
-        data.nodes.forEach(n => {
-          const node = document.createElement("a-sphere");
-          node.setAttribute("position", `${n.x} ${n.y} ${n.z}`);
-          node.setAttribute("radius", 0.06);
-          node.setAttribute("color", "#4CC3D9");
-          node.setAttribute("opacity", 0.85);
-          graph.appendChild(node);
-        });
-
-        // ---- Edges ----
-        data.edges.forEach(e => {
-          const src = data.nodes.find(n => n.id === e.source);
-          const tgt = data.nodes.find(n => n.id === e.target);
-          if (!src || !tgt) return;
-
-          const line = document.createElement("a-entity");
-          line.setAttribute("line", {
-            start: `${src.x} ${src.y} ${src.z}`,
-            end: `${tgt.x} ${tgt.y} ${tgt.z}`,
-            color: "#888",
-            opacity: 0.4
+        nodes.forEach(n => {
+          const theme = themeOf(n);
+          counts.set(theme.name, (counts.get(theme.name) || 0) + 1);
+          const [x, y, z] = pos(n);
+          const s = document.createElement("a-sphere");
+          s.setAttribute("class", "node");
+          s.setAttribute("position", `${x} ${y} ${z}`);
+          s.setAttribute("radius", 0.08);
+          s.setAttribute("segments-width", 12);
+          s.setAttribute("segments-height", 8);
+          s.setAttribute("material", { color: theme.color, roughness: 0.5, emissive: theme.color, emissiveIntensity: 0.25 });
+          s.addEventListener("mouseenter", () => { s.setAttribute("scale", "2.2 2.2 2.2"); show(n, theme); });
+          s.addEventListener("mouseleave", () => { s.setAttribute("scale", "1 1 1"); hide(); });
+          s.addEventListener("click", () => {
+            if (dragged || !linkOf(n)) return;
+            window.open(linkOf(n), "_blank", "noopener");
           });
-          graph.appendChild(line);
+          graph.appendChild(s);
         });
+
+        // liens de similarité : une seule entité, un composant line par lien
+        const lines = document.createElement("a-entity");
+        data.edges.forEach((e, i) => {
+          const a = byId.get(e.source), b = byId.get(e.target);
+          if (!a || !b) return;
+          lines.setAttribute(`line__${i}`, {
+            start: pos(a).join(" "), end: pos(b).join(" "), color: "#64748b", opacity: 0.45
+          });
+        });
+        graph.appendChild(lines);
+
+        document.getElementById("legend").innerHTML = THEMES
+          .filter(t => counts.get(t.name))
+          .map(t => `<div class="lg"><b style="background:${t.color}"></b>${t.name}<span>${counts.get(t.name)}</span></div>`)
+          .join("");
+        document.getElementById("count").textContent = `${nodes.length} articles · ${data.edges.length} liens`;
+        document.getElementById("loading").remove();
+      })
+      .catch(() => {
+        document.getElementById("loading").textContent =
+          "Impossible de charger graph.json : ouvrez la page via un serveur (python -m http.server), pas en double-cliquant le fichier.";
       });
   </script>
-
-</a-scene>
 </body>
 </html>

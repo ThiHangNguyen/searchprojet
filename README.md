@@ -45,7 +45,8 @@ Tout fonctionne **sur votre ordinateur** : aucune donnée n'est envoyée sur int
   collecte des articles (Google Scholar, OpenAlex, IEEE), filtrage, base MongoDB,
   recherche sémantique et vue 3D.
 - **Décembre 2026** : améliorations réalisées avec l'aide de Claude (Anthropic) :
-  réponses générées par IA avec sources (RAG local), nouvelle interface et mise en ligne.
+  réponses générées par IA avec sources (agent RAG LangChain + LangGraph, LLM local),
+  graphe de connaissances utilisé dans le contexte du modèle, nouvelle interface et mise en ligne.
 
 ---
 
@@ -67,8 +68,28 @@ OpenAlex / Scholar / IEEE ──► CSV ──► filter.py ──► articles.j
                                                                         ▼
   index.html ◄──► FastAPI ── /search, /keyword-relations ── similarité cosinus
                      │
-                     └──── /ask (RAG) : top-k articles ──► prompt ──► Ollama (qwen2.5:3b)
+                     └──── /ask : agent RAG LangGraph (ci-dessous)
 ```
+
+### Agent RAG (LangChain + LangGraph)
+
+```
+question ─► retrieve ─► grade ──(sources faibles)──► expand ─► retrieve   (une fois au plus)
+                          │
+                          └──(sources suffisantes)──► enrich ─► generate ─► réponse en streaming
+```
+
+| Nœud | Rôle |
+|---|---|
+| `retrieve` | Retriever LangChain (`BaseRetriever`) : recherche sémantique Sentence-BERT sur MongoDB |
+| `grade` | Vérifie la pertinence des sources (score de similarité ≥ 0,45), sans appel au LLM |
+| `expand` | Si les sources sont faibles : élargit la requête avec les concepts voisins du graphe de connaissances |
+| `enrich` | Ajoute au contexte les relations du graphe de connaissances entre les concepts des sources |
+| `generate` | Chaîne LangChain `ChatPromptTemplate │ ChatOllama │ StrOutputParser`, réponse qui cite les sources [n] |
+
+Le **graphe de connaissances** relie les 19 concepts IA / XR détectés dans le corpus :
+153 relations de co-occurrence (2 769 co-occurrences au total sur 360 articles).
+Le LLM n'est appelé qu'une seule fois par question : sur CPU, chaque appel coûte 30 à 90 s.
 
 | Fichier | Rôle |
 |---|---|
@@ -77,7 +98,8 @@ OpenAlex / Scholar / IEEE ──► CSV ──► filter.py ──► articles.j
 | `src/importBD.py` | Import dans MongoDB |
 | `src/backend/embeddings.py` | Embeddings Sentence-BERT stockés dans MongoDB |
 | `src/backend/search.py` | Recherche sémantique et graphes de mots-clés |
-| `src/backend/rag.py` | RAG : récupération, prompt, génération en streaming via Ollama |
+| `src/backend/rag_graph.py` | Agent RAG : retriever LangChain, graphe de connaissances, graphe LangGraph, streaming |
+| `src/backend/rag.py` | Configuration du LLM (Ollama), prompt système, état du modèle |
 | `src/backend/main.py` | API FastAPI |
 | `src/backend/build_graph.py` | Projection UMAP 3D → `src/frontend/graph.json` |
 | `src/frontend/index.html`, `xr.html` | Interface web et vue 3D |

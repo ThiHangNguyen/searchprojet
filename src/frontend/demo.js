@@ -2,7 +2,8 @@
  * Démo statique pour GitHub Pages : remplace l'API FastAPI par des calculs dans le navigateur.
  * - Recherche sémantique : all-MiniLM-L6-v2 (transformers.js) sur les embeddings exportés
  * - Mots-clés : co-occurrence calculée sur les articles les plus proches
- * - RAG : réponses pré-générées par le LLM local pour les questions d'exemple
+ * - RAG : réponses pré-générées par l'agent LangGraph + LLM local pour les questions d'exemple
+ *         (étapes de l'agent, sources et relations du graphe de connaissances rejouées)
  * Chargé uniquement par docs/index.html (généré par scripts/build_demo.py).
  */
 (function () {
@@ -13,6 +14,7 @@
   let articles = [], vectors = null, dim = 384;
   let answers = [], answerByQuestion = new Map();
   let embedder = null, modelState = "loading";   // loading | ready | error
+  const kgEdges = new Map();                        // graphe de connaissances du corpus
   let dataReady = null;
 
   const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -31,6 +33,23 @@
     articles.forEach((a, i) => { vectors.set(a.embedding, i * dim); delete a.embedding; });
     answers = ans;
     answers.forEach(a => answerByQuestion.set(normalize(a.question), a));
+    // graphe de connaissances : co-occurrence des concepts sur tout le corpus (comme le serveur)
+    for (const a of articles) {
+      const kws = [...new Set(a.keywords)].sort();
+      for (let x = 0; x < kws.length; x++)
+        for (let y = x + 1; y < kws.length; y++) {
+          const key = kws[x] + "|" + kws[y];
+          kgEdges.set(key, (kgEdges.get(key) || 0) + 1);
+        }
+    }
+  }
+
+  function relationsAmong(concepts, limit = 10) {
+    return [...kgEdges]
+      .map(([key, weight]) => { const [source, target] = key.split("|"); return { source, target, weight }; })
+      .filter(r => concepts.has(r.source) && concepts.has(r.target))
+      .sort((a, b) => b.weight - a.weight)
+      .slice(0, limit);
   }
 
   // ---------------------------------------------------------------- modèle
@@ -137,10 +156,12 @@
       const pre = answerByQuestion.get(normalize(question));
 
       if (pre) {
-        // réponse réelle du LLM, enregistrée à l'avance et rejouée
-        await sleep(500);
-        onEvent({ type: "sources", sources: pre.sources, model: `${pre.model} (réponse pré-générée)` });
-        await sleep(700);
+        // exécution réelle de l'agent (étapes, sources, réponse), enregistrée à l'avance et rejouée
+        for (const ev of pre.events) {
+          await sleep(ev.type === "step" ? 450 : 250);
+          onEvent(ev.type === "sources" ? { ...ev, model: `${pre.model} (réponse pré-générée)` } : ev);
+        }
+        await sleep(600);
         const text = pre.answer;
         for (let pos = 0; pos < text.length; ) {
           const n = 2 + Math.floor(Math.random() * 4);
@@ -152,9 +173,16 @@
         return;
       }
 
-      // question libre : vraies sources, pas de génération sans serveur
+      // question libre : vraies sources + graphe de connaissances, pas de génération sans serveur
       const sources = (await rank(question)).slice(0, k).map((r, idx) => ({ id: idx + 1, ...toResult(r) }));
-      onEvent({ type: "sources", sources, model: "Démo" });
+      onEvent({ type: "step", node: "retrieve", detail: `${sources.length} articles récupérés` });
+      await sleep(300);
+      const best = sources.length ? sources[0].score : 0;
+      onEvent({ type: "step", node: "grade", detail: `meilleur score ${best.toFixed(2)}` });
+      await sleep(300);
+      const relations = relationsAmong(new Set(sources.flatMap(s => s.keywords)));
+      onEvent({ type: "step", node: "enrich", detail: `${relations.length} relations du graphe de connaissances` });
+      onEvent({ type: "sources", sources, kg_relations: relations, model: "Démo" });
       onEvent({
         type: "notice",
         html: `<p><strong>Les sources ci-dessous viennent d'être trouvées dans votre navigateur.</strong></p>

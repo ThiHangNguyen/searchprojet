@@ -15,3 +15,8 @@ uvicorn
 sentence-transformers
 scikit-learn
 umap-learn
+
+# Orchestration du RAG
+langchain-core==0.3.86
+langchain-ollama==0.3.10
+langgraph==0.6.11

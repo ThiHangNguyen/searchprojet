@@ -232,6 +232,12 @@
     }
     .step.on { border-color: var(--btn); color: var(--btn); font-weight: 600; }
     .step.done { border-color: #86efac; color: var(--ok); }
+    .trace {
+      margin: -6px 0 14px; font-size: 12.5px; color: var(--muted); line-height: 1.7;
+      font-family: ui-monospace, "Cascadia Mono", Consolas, monospace;
+    }
+    .trace b { color: var(--btn); font-weight: 600; }
+    .trace .expand b { color: var(--query); }
 
     /* Source / article items */
     .item {
@@ -370,10 +376,12 @@
             (ou un modèle plus grand si vous avez une carte graphique).
           </p>
           <div class="pipeline hidden" id="pipeline">
-            <span class="step" data-step="1">1 · Embedding de la question</span>
-            <span class="step" data-step="2">2 · Recherche des sources</span>
-            <span class="step" data-step="3">3 · Génération par le LLM</span>
+            <span class="step" data-step="1">1 · Recherche</span>
+            <span class="step" data-step="2">2 · Vérification</span>
+            <span class="step" data-step="3">3 · Graphe de connaissances</span>
+            <span class="step" data-step="4">4 · Génération</span>
           </div>
+          <div class="trace hidden" id="trace"></div>
           <div id="answer" class="answer">
             <div class="empty">
               <div class="big">💬</div>
@@ -393,6 +401,7 @@
             <span><b style="background:var(--xr)"></b>XR</span>
             <span><b style="background:var(--ai)"></b>IA</span>
             <span><b style="background:var(--app)"></b>Applications</span>
+            <span><b style="background:#8b9bd6"></b>Relation</span>
           </div>
         </div>
         <div id="graph-ask" class="graph-sm">
@@ -461,7 +470,7 @@
     </section>
   </main>
 
-  <footer>Sentence-BERT (all-MiniLM-L6-v2) · MongoDB · FastAPI · Ollama</footer>
+  <footer>Sentence-BERT (all-MiniLM-L6-v2) · MongoDB · LangChain · LangGraph · FastAPI · Ollama</footer>
 
   <script>
     // En local (python -m http.server 5500 ou fichier ouvert) : API sur le port 8000.
@@ -538,7 +547,7 @@
       ask: {
         placeholder: "Posez une question, ex. : How is AI used in VR medical training?",
         button: "Demander",
-        desc: "RAG : la question est encodée, les articles les plus proches sont récupérés dans MongoDB, puis le LLM local génère une réponse sourcée.",
+        desc: "Agent RAG (LangGraph) : recherche des sources (retriever LangChain), vérification de leur pertinence, élargissement si besoin, enrichissement par le graphe de connaissances, puis génération par le LLM local.",
         topk: [3, 5, 8], def: 5,
         examples: [
           "How is AI used in VR medical training?",
@@ -687,12 +696,14 @@
       document.querySelectorAll(".step").forEach(s => {
         const i = +s.dataset.step;
         s.classList.toggle("on", i === n);
-        s.classList.toggle("done", i < n || n === 4);
+        s.classList.toggle("done", i < n || n === 5);
       });
     }
 
     async function ask(question, k) {
       $("pipeline").classList.remove("hidden");
+      $("trace").classList.add("hidden");
+      $("trace").innerHTML = "";
       setStep(1);
       $("ask-meta").textContent = "";
       $("src-meta").textContent = "";
@@ -700,18 +711,26 @@
       $("sources").innerHTML = `<div class="thinking"><div class="spinner"></div>Chargement…</div>`;
 
       const t0 = performance.now();
-      let answer = "", nSources = 0, model = "";
+      let answer = "", nSources = 0, model = "", sawStep = false;
+      const STEP_OF = { retrieve: 1, grade: 2, expand: 2, enrich: 3, generate: 4 };
 
       await Backend.ask(question, k, ev => {
-          if (ev.type === "sources") {
+          if (ev.type === "step") {
+            // étapes de l'agent LangGraph
+            sawStep = true;
+            setStep(STEP_OF[ev.node] || 1);
+            $("trace").classList.remove("hidden");
+            $("trace").insertAdjacentHTML("beforeend",
+              `${$("trace").innerHTML ? " → " : "Agent LangGraph : "}<span class="${ev.node}"><b>${esc(ev.node)}</b> (${esc(ev.detail)})</span>`);
+          } else if (ev.type === "sources") {
             nSources = ev.sources.length;
             model = ev.model;
-            setStep(3);
+            if (!sawStep) setStep(4);
             $("src-meta").textContent = `${nSources} articles récupérés`;
             $("sources").innerHTML = ev.sources.map(s => itemHtml(s, s.id, "src")).join("") ||
               `<div class="empty">Aucune source trouvée.</div>`;
             $("answer").innerHTML = `<div class="thinking"><div class="spinner"></div>${esc(model)} lit les sources et rédige la réponse…</div>`;
-            buildAskGraph(question, ev.sources);
+            buildAskGraph(question, ev.sources, ev.kg_relations || []);
           } else if (ev.type === "token") {
             answer += ev.text;
             $("answer").innerHTML = renderMarkdown(answer) + '<span class="cursor"></span>';
@@ -721,11 +740,11 @@
               `<div class="error">${esc(ev.message)}</div>`;
           } else if (ev.type === "notice") {
             // démo statique : sources réelles, mais pas de génération pour une question libre
-            setStep(4);
+            setStep(5);
             $("answer").innerHTML = `<div class="notice">${ev.html}</div>`;
             $("src-meta").textContent = `${nSources} articles récupérés`;
           } else if (ev.type === "done") {
-            setStep(4);
+            setStep(5);
             $("answer").innerHTML = renderMarkdown(answer);
             finalizeCitations(nSources);
           }
@@ -756,7 +775,7 @@
       uncited: { background: "#e5e7eb", border: "#cbd5e1" }
     };
 
-    function buildAskGraph(question, sources) {
+    function buildAskGraph(question, sources, kgRelations = []) {
       cited = new Set();
       const textColor = getComputedStyle(document.body).color;
       const strokeColor = getComputedStyle(document.documentElement).getPropertyValue("--surface").trim();
@@ -796,6 +815,15 @@
         title: `${k} : présent dans ${count} source(s)`
       }));
 
+      // relations du graphe de connaissances envoyées au LLM (concept ↔ concept)
+      const maxW = Math.max(1, ...kgRelations.map(r => r.weight));
+      kgRelations.forEach(r => {
+        if (!concepts.has(r.source) || !concepts.has(r.target)) return;
+        edges.push({ from: "k:" + r.source, to: "k:" + r.target, width: 1 + (r.weight / maxW) * 4,
+                     length: 160, color: { color: "#8b9bd6", opacity: 0.7 },
+                     title: `Graphe de connaissances : ${r.source} ↔ ${r.target} (${r.weight} articles)` });
+      });
+
       askNodes = new vis.DataSet(nodes);
       askEdges = new vis.DataSet(edges);
       if (netAsk) netAsk.destroy();
@@ -806,6 +834,7 @@
                    stabilization: { iterations: 200 } },
         interaction: { hover: true, tooltipDelay: 120 }
       });
+      netAsk.once("stabilizationIterationsDone", () => netAsk.fit({ animation: false }));
       netAsk.on("click", p => {
         const id = p.nodes[0];
         if (id && id.startsWith("s")) highlight("src", id.slice(1));
