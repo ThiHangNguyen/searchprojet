@@ -1,12 +1,13 @@
 import json
+import os
 from pymongo import MongoClient, ASCENDING
 import re
 
 # =========================
 # CONFIG
 # =========================
-#MONGO_URI = "mongodb://localhost:27017/"
-MONGO_URI = "mongodb://mongodb:27017/"
+# En local : mongodb://localhost:27017/ — dans Docker : MONGO_URI=mongodb://mongodb:27017/
+MONGO_URI = os.getenv("MONGO_URI", "mongodb://localhost:27017/")
 DB_NAME = "iarv_db"
 COLLECTION_NAME = "articles"
 JSON_FILE = "data/articles.json"

@@ -1,3 +1,4 @@
+import os
 import requests
 import pandas as pd
 import time
@@ -45,27 +46,34 @@ def clean_text(text):
 # ----------------------------------------
 def fetch_openalex(query, max_results):
     results = []
-    cursor = "*"
+    page = 1
+    api_key = os.getenv("OPENALEX_API_KEY")  # optionnelle, https://openalex.org/settings/api
 
     while len(results) < max_results:
+        # Pagination par numéro de page : sans clé API, OpenAlex refuse
+        # la pagination par cursor (401), mais accepte "page" (max 10 000 résultats).
         params = {
             "search": query,
             "per-page": PER_PAGE,
-            "cursor": cursor
+            "page": page
         }
+        if api_key:
+            params["api_key"] = api_key
 
         r = requests.get(BASE_URL, params=params, headers=HEADERS, timeout=30)
         r.raise_for_status()
         data = r.json()
 
-        for work in data.get("results", []):
+        works = data.get("results", [])
+        if not works:
+            break
+
+        for work in works:
             results.append(work)
             if len(results) >= max_results:
                 break
 
-        cursor = data.get("meta", {}).get("next_cursor")
-        if not cursor:
-            break
+        page += 1
 
         print(f"📄 Récupéré : {len(results)} articles...")
         time.sleep(1)

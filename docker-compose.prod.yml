@@ -1,0 +1,66 @@
+# Déploiement complet sur un serveur (Oracle Cloud, VPS…)
+#   docker compose -f docker-compose.prod.yml up -d --build
+# Seul Caddy est exposé sur internet (ports 80/443).
+# MongoDB et Ollama restent privés, dans le réseau Docker.
+
+services:
+  mongodb:
+    image: mongo:7
+    restart: unless-stopped
+    volumes:
+      - mongo_data:/data/db
+
+  ollama:
+    image: ollama/ollama:latest
+    restart: unless-stopped
+    volumes:
+      - ollama_data:/root/.ollama
+
+  # télécharge le modèle une fois, puis s'arrête
+  ollama-pull:
+    image: ollama/ollama:latest
+    depends_on:
+      - ollama
+    environment:
+      - OLLAMA_HOST=ollama:11434
+    entrypoint: ["/bin/sh", "-c", "sleep 5 && ollama pull ${OLLAMA_MODEL:-qwen2.5:3b}"]
+    restart: "no"
+
+  api:
+    build:
+      context: .
+      dockerfile: deploy/Dockerfile.api
+    restart: unless-stopped
+    depends_on:
+      - mongodb
+      - ollama
+    environment:
+      - MONGO_URI=mongodb://mongodb:27017/
+      - OLLAMA_URL=http://ollama:11434
+      - OLLAMA_MODEL=${OLLAMA_MODEL:-qwen2.5:3b}
+      - ALLOWED_ORIGINS=${ALLOWED_ORIGINS:-*}
+      - ASK_RATE_LIMIT=${ASK_RATE_LIMIT:-5}
+      - OPENALEX_API_KEY=${OPENALEX_API_KEY:-}
+    volumes:
+      - ./data:/app/data
+      - ./src/frontend:/app/src/frontend   # build_graph.py y écrit graph.json
+
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    depends_on:
+      - api
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      - SITE_ADDRESS=${SITE_ADDRESS:-:80}
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./src/frontend:/srv:ro
+      - caddy_data:/data
+
+volumes:
+  mongo_data:
+  ollama_data:
+  caddy_data:

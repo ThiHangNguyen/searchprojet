@@ -1,0 +1,18 @@
+# Sans nom de domaine : SITE_ADDRESS=":80"  → http://<IP publique>
+# Avec un domaine     : SITE_ADDRESS="mon-domaine.fr" → HTTPS automatique (Let's Encrypt)
+{$SITE_ADDRESS::80} {
+	encode gzip
+
+	# /api/... → FastAPI (le préfixe /api est retiré)
+	handle_path /api/* {
+		reverse_proxy api:8000 {
+			flush_interval -1   # streaming de la réponse du LLM
+		}
+	}
+
+	# tout le reste → l'interface (index.html, xr.html, graph.json)
+	handle {
+		root * /srv
+		file_server
+	}
+}

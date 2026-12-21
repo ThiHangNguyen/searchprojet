@@ -1,3 +1,4 @@
+# Collecte / traitement
 google-search-results
 pandas
 python-dateutil
@@ -5,3 +6,12 @@ unidecode
 regex
 pymongo
 matplotlib
+requests
+networkx
+
+# Backend (recherche sémantique + RAG)
+fastapi
+uvicorn
+sentence-transformers
+scikit-learn
+umap-learn

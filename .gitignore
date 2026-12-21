@@ -6,6 +6,7 @@ __pycache__/
 
 # Virtual environments
 venv/
+.env
 .env/
 
 # Ollama / LLM
@@ -31,3 +32,7 @@ data/
 # Docker
 *.tar
 
+
+# Images et démo du README
+!docs/*.png
+!docs/*.gif
